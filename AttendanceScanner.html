@@ -1,0 +1,451 @@
+<!DOCTYPE html>
+<html dir="rtl" lang="ar">
+<head>
+    <meta charset="UTF-8">
+    <title>نظام الحضور المدرسي - بالأكواد</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body { font-family: 'Segoe UI', Tahoma; background: #f0f4f8; color: #333; }
+        .container { max-width: 750px; margin: 20px auto; background: white; padding: 20px; border-radius: 15px; box-shadow: 0 4px 12px rgba(0,0,0,0.1); }
+        h2, h3 { text-align: center; margin-bottom: 15px; color: #007bff; }
+        button { background: #007bff; color: white; border: none; padding: 10px 18px; margin: 5px; border-radius: 8px; font-size: 16px; cursor: pointer; }
+        button:active { opacity: 0.8; }
+        .btn-danger { background: #dc3545; }
+        .btn-success { background: #28a745; }
+        .btn-info { background: #17a2b8; }
+        input { padding: 10px; margin: 5px; border-radius: 8px; border: 1px solid #ccc; font-size: 16px; width: calc(100% - 20px); }
+        .flex-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+        video { width: 100%; border-radius: 10px; border: 2px solid #007bff; }
+        canvas { display: none; }
+        table { width: 100%; border-collapse: collapse; margin-top: 15px; }
+        th, td { border: 1px solid #ddd; padding: 10px; text-align: center; vertical-align: top; }
+        th { background: #007bff; color: white; }
+        .toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: #28a745; color: white; padding: 12px 24px; border-radius: 30px; display: none; z-index: 999; }
+        .hidden { display: none; }
+        .class-btn { display: block; width: 100%; margin: 8px 0; background: #6c757d; font-size: 18px; }
+        .class-btn:hover { background: #5a6268; }
+        .attendance-log { text-align: right; line-height: 1.8; }
+    </style>
+</head>
+<body>
+<div id="app" class="container">
+    <!-- شاشة اختيار الفصل -->
+    <div id="classScreen">
+        <h2>🏫 اختيار الفصل</h2>
+        <div class="flex-row">
+            <input type="text" id="newClassInput" placeholder="اسم الفصل (مثلاً: رابعة ابتدائي)">
+            <button id="addClassBtn" class="btn-success">➕ إضافة فصل</button>
+        </div>
+        <hr>
+        <div id="classButtons"></div>
+    </div>
+
+    <!-- شاشة المسح للفصل المحدد -->
+    <div id="scanScreen" class="hidden">
+        <button id="backToClassesBtn" style="background:#6c757d;">⬅️ العودة للفصول</button>
+        <h2>📸 مسح الحضور - <span id="currentClassName"></span></h2>
+        <button id="manageStudentsBtn" class="btn-info">👥 إدارة أسماء الطلاب</button>
+        <video id="video" autoplay playsinline></video>
+        <canvas id="canvas"></canvas>
+        <div style="text-align:center;">
+            <button id="startBtn">▶️ تشغيل الكاميرا</button>
+            <button id="exportBtn" class="btn-info">💾 حفظ نسخة بالبيانات</button>
+        </div>
+        <h3>📋 سجل الحضور</h3>
+        <table id="studentsTable">
+            <thead><tr><th>الاسم</th><th>الكود</th><th>سجل الحضور</th></tr></thead>
+            <tbody></tbody>
+        </table>
+    </div>
+
+    <!-- شاشة إدارة الطلاب (إضافة/حذف) -->
+    <div id="manageScreen" class="hidden">
+        <button id="backToScanBtn" style="background:#6c757d;">⬅️ العودة للمسح</button>
+        <h2>👥 إدارة طلاب - <span id="manageClassName"></span></h2>
+        <div class="flex-row">
+            <input type="text" id="newStudentName" placeholder="اسم الطالب">
+            <input type="text" id="newStudentCode" placeholder="كود الطالب (اختياري)">
+            <button id="addStudentBtn" class="btn-success">➕ إضافة</button>
+        </div>
+        <ul id="studentList" style="list-style: none; padding: 0;"></ul>
+    </div>
+</div>
+
+<div id="toast" class="toast"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
+
+<script>
+    // ===================== إدارة البيانات =====================
+    const STORAGE_KEY = 'school_data_v2';
+    // بنية البيانات: {
+    //   classes: { "اسم الفصل": { students: [ { name, code }, ... ] } },
+    //   attendance: [ { class, name, code, date, time }, ... ]
+    // }
+    let schoolData = { classes: {}, attendance: [] };
+
+    function loadData() {
+        if (typeof embeddedData !== 'undefined') {
+            schoolData = embeddedData;
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(schoolData));
+        } else {
+            const stored = localStorage.getItem(STORAGE_KEY);
+            if (stored) schoolData = JSON.parse(stored);
+            else {
+                // بيانات افتراضية للعرض
+                schoolData = {
+                    classes: {
+                        "رابعة ابتدائي": {
+                            students: [
+                                { name: "أحمد علي", code: "2024001" },
+                                { name: "منى حسين", code: "2024002" },
+                                { name: "يوسف محمد", code: "2024003" }
+                            ]
+                        }
+                    },
+                    attendance: []
+                };
+                saveData();
+            }
+        }
+    }
+
+    function saveData() {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(schoolData));
+    }
+
+    // ===================== حالة التطبيق =====================
+    let currentClass = null;
+    let videoStream = null;
+    let scanning = false;
+    let lastScannedCode = null;
+    let lastScanTime = 0;
+
+    // ===================== عرض الشاشات =====================
+    const classScreen = document.getElementById('classScreen');
+    const scanScreen = document.getElementById('scanScreen');
+    const manageScreen = document.getElementById('manageScreen');
+
+    function showScreen(screen) {
+        classScreen.classList.add('hidden');
+        scanScreen.classList.add('hidden');
+        manageScreen.classList.add('hidden');
+        screen.classList.remove('hidden');
+        if (screen !== scanScreen) stopCamera();
+    }
+
+    // ===================== شاشة الفصول =====================
+    function renderClassButtons() {
+        const div = document.getElementById('classButtons');
+        div.innerHTML = '';
+        const classes = Object.keys(schoolData.classes);
+        if (classes.length === 0) {
+            div.innerHTML = '<p>لا توجد فصول. أضف فصلاً جديداً.</p>';
+            return;
+        }
+        classes.forEach(cls => {
+            const btn = document.createElement('button');
+            btn.className = 'class-btn';
+            btn.textContent = cls;
+            btn.addEventListener('click', () => openClass(cls));
+            div.appendChild(btn);
+        });
+    }
+
+    function openClass(className) {
+        currentClass = className;
+        document.getElementById('currentClassName').textContent = className;
+        document.getElementById('manageClassName').textContent = className;
+        renderStudentsTable();
+        showScreen(scanScreen);
+    }
+
+    document.getElementById('addClassBtn').addEventListener('click', () => {
+        const name = document.getElementById('newClassInput').value.trim();
+        if (!name) return showToast('⚠️ اكتب اسم الفصل', '#dc3545');
+        if (schoolData.classes[name]) return showToast('⚠️ الفصل موجود بالفعل', '#dc3545');
+        schoolData.classes[name] = { students: [] };
+        saveData();
+        document.getElementById('newClassInput').value = '';
+        renderClassButtons();
+        showToast('✅ تم إضافة الفصل', '#28a745');
+    });
+
+    // ===================== شاشة المسح =====================
+    function renderStudentsTable() {
+        if (!currentClass) return;
+        const students = schoolData.classes[currentClass].students || [];
+        const tbody = document.querySelector('#studentsTable tbody');
+        tbody.innerHTML = '';
+
+        students.forEach(student => {
+            const row = tbody.insertRow();
+            row.insertCell().textContent = student.name;
+            row.insertCell().textContent = student.code || '—';
+
+            // تجميع سجل الحضور للطالب في هذا الفصل
+            const logs = schoolData.attendance.filter(
+                r => r.class === currentClass && r.name === student.name && r.code === student.code
+            ).sort((a, b) => a.date.localeCompare(b.date) || a.time.localeCompare(b.time));
+
+            const logCell = row.insertCell();
+            logCell.className = 'attendance-log';
+            if (logs.length === 0) {
+                logCell.innerHTML = '<span style="color:#999;">لا يوجد حضور بعد</span>';
+            } else {
+                logCell.innerHTML = logs.map(log =>
+                    `✅ حضر يوم ${log.date} الساعة ${log.time}`
+                ).join('<br>');
+            }
+        });
+    }
+
+    function markAttendance(fullText) {
+        if (!currentClass) return;
+        // تحليل النص "الاسم - الكود" أو "الاسم فقط"
+        let studentName = fullText.trim();
+        let studentCode = '';
+
+        // إذا كان النص يحتوي على " - " نحاول الفصل
+        if (fullText.includes(' - ')) {
+            const parts = fullText.split(' - ');
+            studentName = parts[0].trim();
+            studentCode = parts[1].trim();
+        } else if (fullText.includes('-')) {
+            // لو مستخدم شرطة بدون مسافات
+            const parts = fullText.split('-');
+            if (parts.length === 2) {
+                studentName = parts[0].trim();
+                studentCode = parts[1].trim();
+            }
+        }
+
+        if (!studentName) return;
+
+        // البحث عن الطالب في الفصل الحالي (بالمطابقة على الاسم والكود إن أمكن)
+        const students = schoolData.classes[currentClass].students || [];
+        let student = students.find(s => s.name === studentName && (studentCode === '' || s.code === studentCode));
+        if (!student && studentCode) {
+            // لو مش لاقي بالاسم والكود، جرب بالكود فقط
+            student = students.find(s => s.code === studentCode);
+        }
+
+        if (!student) {
+            // الطالب غير موجود -> نسأل نضيفه؟
+            if (confirm(`الطالب "${studentName}" ${studentCode ? 'وكود ' + studentCode : ''} غير موجود. هل تريد إضافته؟`)) {
+                const newStudent = { name: studentName, code: studentCode };
+                schoolData.classes[currentClass].students.push(newStudent);
+                saveData();
+                student = newStudent; // لاستكمال التسجيل
+            } else {
+                return false;
+            }
+        }
+
+        // منع تسجيل نفس الكود في نفس اليوم (ولو الكود فاضي نمنع نفس الاسم)
+        const now = new Date();
+        const dateStr = now.toLocaleDateString('ar-EG');
+        const timeStr = now.toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+
+        // نمنع المسح المزدوج لنفس الكود (أو الاسم) في نفس اليوم
+        const already = schoolData.attendance.some(r =>
+            r.class === currentClass &&
+            r.name === student.name &&
+            (r.code === student.code || (student.code === '' && r.name === student.name)) &&
+            r.date === dateStr
+        );
+        if (already) {
+            showToast(`⚠️ ${student.name} مسجل اليوم بالفعل!`, '#dc3545');
+            return false;
+        }
+
+        // إضافة سجل الحضور
+        schoolData.attendance.push({
+            class: currentClass,
+            name: student.name,
+            code: student.code,
+            date: dateStr,
+            time: timeStr
+        });
+        saveData();
+        renderStudentsTable();
+        showToast(`✅ تم تسجيل حضور: ${student.name}`, '#28a745');
+        return true;
+    }
+
+    // ===================== الكاميرا ومسح QR (مستمر) =====================
+    function scanQR() {
+        if (!scanning) return;
+        const video = document.getElementById('video');
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+        if (video.readyState === video.HAVE_ENOUGH_DATA) {
+            canvas.height = video.videoHeight;
+            canvas.width = video.videoWidth;
+            ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+            const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+            const code = jsQR(imageData.data, canvas.width, canvas.height, { inversionAttempts: "dontInvert" });
+            if (code) {
+                const scannedText = code.data.trim();
+                // منع التكرار السريع جداً: اسمح بمسح نفس الكود بعد 2 ثانية
+                const now = Date.now();
+                if (scannedText === lastScannedCode && now - lastScanTime < 2000) {
+                    // تجاهل، لكن استمر في الحلقة
+                    requestAnimationFrame(scanQR);
+                    return;
+                }
+                lastScannedCode = scannedText;
+                lastScanTime = now;
+                if (scannedText) {
+                    markAttendance(scannedText);
+                }
+            }
+        }
+        requestAnimationFrame(scanQR);
+    }
+
+    async function startCamera() {
+        try {
+            videoStream = await navigator.mediaDevices.getUserMedia({
+                video: { facingMode: "environment", width: { ideal: 640 }, height: { ideal: 480 } }
+            });
+            const video = document.getElementById('video');
+            video.srcObject = videoStream;
+            video.setAttribute("playsinline", true);
+            video.play();
+            scanning = true;
+            lastScannedCode = null;
+            lastScanTime = 0;
+            requestAnimationFrame(scanQR);
+            document.getElementById('startBtn').textContent = '⏹️ إيقاف الكاميرا';
+        } catch (err) {
+            alert('تعذر الوصول للكاميرا. تأكد من السماح للمتصفح باستخدامها.');
+        }
+    }
+
+    function stopCamera() {
+        if (videoStream) {
+            videoStream.getTracks().forEach(track => track.stop());
+            videoStream = null;
+        }
+        scanning = false;
+        document.getElementById('startBtn').textContent = '▶️ تشغيل الكاميرا';
+    }
+
+    document.getElementById('startBtn').addEventListener('click', () => {
+        if (videoStream) stopCamera();
+        else startCamera();
+    });
+
+    // ===================== التنقل =====================
+    document.getElementById('backToClassesBtn').addEventListener('click', () => {
+        stopCamera();
+        showScreen(classScreen);
+    });
+    document.getElementById('manageStudentsBtn').addEventListener('click', () => {
+        stopCamera();
+        showManageScreen();
+    });
+    document.getElementById('backToScanBtn').addEventListener('click', () => {
+        showScreen(scanScreen);
+    });
+
+    // ===================== إدارة الطلاب =====================
+    function showManageScreen() {
+        renderStudentList();
+        showScreen(manageScreen);
+    }
+
+    function renderStudentList() {
+        const ul = document.getElementById('studentList');
+        ul.innerHTML = '';
+        const students = schoolData.classes[currentClass]?.students || [];
+        students.forEach((student, index) => {
+            const li = document.createElement('li');
+            li.style.cssText = 'display:flex; justify-content:space-between; align-items:center; padding:8px; border-bottom:1px solid #eee;';
+            li.innerHTML = `
+                <span>${student.name} (${student.code || '—'})</span>
+                <button class="btn-danger" data-index="${index}">🗑️ حذف</button>
+            `;
+            ul.appendChild(li);
+        });
+        // ربط أزرار الحذف
+        document.querySelectorAll('#studentList .btn-danger').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                const index = parseInt(e.target.getAttribute('data-index'));
+                const student = schoolData.classes[currentClass].students[index];
+                // حذف الطالب وسجلات حضوره
+                schoolData.classes[currentClass].students.splice(index, 1);
+                schoolData.attendance = schoolData.attendance.filter(r =>
+                    !(r.class === currentClass && r.name === student.name && r.code === student.code)
+                );
+                saveData();
+                renderStudentList();
+                renderStudentsTable();
+            });
+        });
+    }
+
+    document.getElementById('addStudentBtn').addEventListener('click', () => {
+        const name = document.getElementById('newStudentName').value.trim();
+        const code = document.getElementById('newStudentCode').value.trim();
+        if (!name) return;
+        if (!schoolData.classes[currentClass]) return;
+        // منع التكرار بالاسم والكود معاً
+        const exists = schoolData.classes[currentClass].students.some(s =>
+            s.name === name && (code === '' || s.code === code)
+        );
+        if (exists) return showToast('⚠️ الطالب موجود بالفعل', '#dc3545');
+
+        schoolData.classes[currentClass].students.push({ name, code });
+        saveData();
+        document.getElementById('newStudentName').value = '';
+        document.getElementById('newStudentCode').value = '';
+        renderStudentList();
+        renderStudentsTable();
+        showToast('✅ تمت الإضافة', '#28a745');
+    });
+
+    // ===================== تصدير نسخة ذاتية =====================
+    function exportSelfContained() {
+        const dataScript = `<script>const embeddedData = ${JSON.stringify(schoolData)};<\/script>`;
+        const html = document.documentElement.outerHTML;
+        const newHTML = html.replace('</head>', dataScript + '</head>');
+        const blob = new Blob(['<!DOCTYPE html>\n' + newHTML], { type: 'text/html' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        const now = new Date();
+        a.href = url;
+        a.download = `School_Attendance_${now.toISOString().slice(0,10)}.html`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+        showToast('💾 تم تنزيل نسخة بالبيانات', '#17a2b8');
+    }
+
+    document.getElementById('exportBtn').addEventListener('click', exportSelfContained);
+
+    // ===================== تنبيه =====================
+    function showToast(msg, color) {
+        const toast = document.getElementById('toast');
+        toast.textContent = msg;
+        toast.style.backgroundColor = color || '#28a745';
+        toast.style.display = 'block';
+        setTimeout(() => { toast.style.display = 'none'; }, 2000);
+    }
+
+    // ===================== بدء التطبيق =====================
+    window.addEventListener('load', () => {
+        loadData();
+        renderClassButtons();
+        showScreen(classScreen);
+    });
+
+    window.addEventListener('beforeunload', () => {
+        stopCamera();
+    });
+</script>
+</body>
+</html>
